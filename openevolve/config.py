@@ -385,6 +385,34 @@ class EvaluatorConfig:
 
 
 @dataclass
+class PlannerConfig:
+    """Configuration for the planning stage before code generation"""
+
+    # Whether planning is enabled at all
+    enabled: bool = False
+
+    # Gate thresholds — when to trigger planning instead of direct mutation
+    stagnation_threshold: int = 3  # Consecutive stagnant iterations on same lineage
+    failure_rate_threshold: float = 0.5  # Compile/test failure rate over recent window
+    failure_rate_window: int = 10  # Number of recent iterations to check failure rate
+    complexity_threshold: int = 5000  # Code length (chars) above which planning is triggered
+    gate_probability: float = 0.0  # Random chance to trigger planning even if no signal fires
+
+    # Planner stage — how many algorithm sketches to generate
+    num_plan_proposals: int = 3
+
+    # Critique stage — how many critique passes
+    num_critique_rounds: int = 1
+
+    # LLM settings for planner (uses the evolution ensemble by default)
+    planner_temperature: Optional[float] = None  # If None, uses ensemble default
+    planner_max_tokens: int = 2048
+
+    # Whether to include the winning plan text in metadata for tracing
+    log_plans: bool = True
+
+
+@dataclass
 class EvolutionTraceConfig:
     """Configuration for evolution trace logging"""
 
@@ -416,6 +444,7 @@ class Config:
     database: DatabaseConfig = field(default_factory=DatabaseConfig)
     evaluator: EvaluatorConfig = field(default_factory=EvaluatorConfig)
     evolution_trace: EvolutionTraceConfig = field(default_factory=EvolutionTraceConfig)
+    planner: PlannerConfig = field(default_factory=PlannerConfig)
 
     # Evolution settings
     diff_based_evolution: bool = True

@@ -1,0 +1,28 @@
+# Implementation from Plan
+
+You are implementing a specific improvement plan that was designed and critiqued by algorithm experts.
+
+## The Approved Plan
+
+{selected_plan}
+
+## Current Program
+```{language}
+{current_program}
+```
+
+## Task
+
+Implement the plan above as concrete code changes. Follow the plan's pseudocode closely.
+Preserve all invariants listed in the plan. Be mindful of the identified risks.
+
+You MUST use the exact SEARCH/REPLACE diff format shown below to indicate changes:
+
+<<<<<<< SEARCH
+# Original code to find and replace (must match exactly)
+=======
+# New replacement code
+>>>>>>> REPLACE
+
+Each SEARCH section must exactly match code in the current program.
+Focus on implementing the plan precisely - do not add unrelated changes.

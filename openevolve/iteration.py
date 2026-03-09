@@ -4,6 +4,7 @@ import os
 import time
 import uuid
 from dataclasses import dataclass
+from typing import Optional
 
 from openevolve.config import Config
 from openevolve.database import Program, ProgramDatabase
@@ -40,6 +41,7 @@ async def run_iteration_with_shared_db(
     evaluator: Evaluator,
     llm_ensemble: LLMEnsemble,
     prompt_sampler: PromptSampler,
+    planner=None,
 ):
     """
     Run a single iteration using shared memory database
@@ -87,6 +89,48 @@ async def run_iteration_with_shared_db(
 
         result = Result(parent=parent)
         iteration_start = time.time()
+
+        # --- Planning gate ---
+        plan_result = None
+        if planner is not None:
+            feature_dims = database.config.feature_dimensions
+            should_plan, trigger_reasons = planner.should_plan(
+                parent_code=parent.code,
+                parent_metrics=parent.metrics,
+                previous_programs=[p.to_dict() for p in island_previous_programs],
+                feature_dimensions=feature_dims,
+                artifacts=parent_artifacts,
+            )
+            if should_plan:
+                logger.info(
+                    f"Iteration {iteration}: planning triggered — {', '.join(trigger_reasons)}"
+                )
+                try:
+                    evolution_context = prompt.get("user", "")[:2000]
+                    artifacts_section = ""
+                    if config.prompt.include_artifacts and parent_artifacts:
+                        artifacts_section = prompt_sampler._render_artifacts(parent_artifacts)
+
+                    plan_result = await planner.run(
+                        parent_code=parent.code,
+                        parent_metrics=parent.metrics,
+                        feature_dimensions=feature_dims,
+                        trigger_reasons=trigger_reasons,
+                        evolution_context=evolution_context,
+                        artifacts_section=artifacts_section,
+                        language=config.language,
+                        diff_based=config.diff_based_evolution,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"Planning pipeline failed, falling back to direct mutation: {e}"
+                    )
+                    plan_result = None
+
+        # If planning produced an implementation prompt, use it
+        if plan_result and plan_result.triggered and plan_result.implementation_prompt:
+            prompt = plan_result.implementation_prompt
+            logger.info(f"Iteration {iteration}: using planner-generated implementation prompt")
 
         # Generate code modification
         llm_response = await llm_ensemble.generate_with_context(
@@ -171,6 +215,21 @@ async def run_iteration_with_shared_db(
         # Set template_key of Prompts
         template_key = "full_rewrite_user" if not config.diff_based_evolution else "diff_user"
 
+        # Build child metadata
+        child_metadata = {
+            "changes": changes_summary,
+            "parent_metrics": parent.metrics,
+        }
+
+        # Attach planning metadata if the planner was used
+        if plan_result and plan_result.triggered and config.planner.log_plans:
+            child_metadata["planner"] = {
+                "triggered": True,
+                "trigger_reasons": plan_result.trigger_reasons,
+                "num_proposals": len(plan_result.proposals),
+                "selected_plan": plan_result.selected_plan[:2000],
+            }
+
         # Create a child program
         result.child_program = Program(
             id=child_id,
@@ -181,10 +240,7 @@ async def run_iteration_with_shared_db(
             generation=parent.generation + 1,
             metrics=result.child_metrics,
             iteration_found=iteration,
-            metadata={
-                "changes": changes_summary,
-                "parent_metrics": parent.metrics,
-            },
+            metadata=child_metadata,
             prompts=(
                 {
                     template_key: {

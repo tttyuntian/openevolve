@@ -64,6 +64,10 @@ class OpenAILLM(LLMInterface):
         self.random_seed = getattr(model_cfg, "random_seed", None)
         self.reasoning_effort = getattr(model_cfg, "reasoning_effort", None)
 
+        # Token usage accumulator
+        self.total_prompt_tokens = 0
+        self.total_completion_tokens = 0
+
         # Manual mode: enabled via llm.manual_mode in config.yaml
         self.manual_mode = (getattr(model_cfg, "manual_mode", False) is True)
         self.manual_queue_dir: Optional[Path] = None
@@ -223,6 +227,12 @@ class OpenAILLM(LLMInterface):
         logger = logging.getLogger(__name__)
         logger.debug(f"API parameters: {params}")
         logger.debug(f"API response: {response.choices[0].message.content}")
+
+        # Accumulate token usage
+        if hasattr(response, "usage") and response.usage is not None:
+            self.total_prompt_tokens += response.usage.prompt_tokens or 0
+            self.total_completion_tokens += response.usage.completion_tokens or 0
+
         return response.choices[0].message.content
 
     async def _manual_wait_for_answer(

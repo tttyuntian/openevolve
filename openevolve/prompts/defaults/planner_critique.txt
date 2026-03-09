@@ -1,0 +1,36 @@
+# Plan Critique Request
+
+You are reviewing proposed improvement plans for a program. Your job is to identify risks, rank the plans, and select the best one.
+
+## Current Program
+```{language}
+{current_program}
+```
+
+## Current Fitness: {fitness_score}
+
+## Proposed Plans
+
+{plans_text}
+
+## Your Task
+
+For each plan, evaluate:
+
+1. **Correctness Risk** (High / Medium / Low): Could this plan introduce bugs or break invariants? Why?
+2. **Complexity Impact** (Better / Neutral / Worse): How does this change the computational complexity? Be specific (e.g., O(n^2) -> O(n log n)).
+3. **Likely Failure Modes**: What would cause this plan to fail evaluation? (compile errors, wrong output, timeout, etc.)
+4. **Compatibility**: Does this plan respect the program's constraints and interfaces?
+
+Then provide your final ranking and recommendation:
+
+### Ranking
+Rank the plans from best to worst with a one-line justification for each.
+
+### Selected Plan
+State which plan number you recommend and provide a refined version that incorporates your critique. Include any necessary corrections or adjustments.
+
+### Refined Pseudocode
+```
+Write the refined pseudocode incorporating your corrections.
+```

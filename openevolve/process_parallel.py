@@ -34,6 +34,8 @@ class SerializableResult:
     iteration: int = 0
     error: Optional[str] = None
     target_island: Optional[int] = None  # Island where child should be placed
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
 
 
 def _worker_init(config_dict: dict, evaluation_file: str, parent_env: dict = None) -> None:
@@ -49,6 +51,7 @@ def _worker_init(config_dict: dict, evaluation_file: str, parent_env: dict = Non
     global _worker_evaluator
     global _worker_llm_ensemble
     global _worker_prompt_sampler
+    global _worker_planner
 
     # Store config for later use
     # Reconstruct Config object from nested dictionaries
@@ -58,6 +61,7 @@ def _worker_init(config_dict: dict, evaluation_file: str, parent_env: dict = Non
         EvaluatorConfig,
         LLMConfig,
         LLMModelConfig,
+        PlannerConfig,
         PromptConfig,
     )
 
@@ -75,16 +79,18 @@ def _worker_init(config_dict: dict, evaluation_file: str, parent_env: dict = Non
     prompt_config = PromptConfig(**config_dict["prompt"])
     database_config = DatabaseConfig(**config_dict["database"])
     evaluator_config = EvaluatorConfig(**config_dict["evaluator"])
+    planner_config = PlannerConfig(**config_dict.get("planner", {}))
 
     _worker_config = Config(
         llm=llm_config,
         prompt=prompt_config,
         database=database_config,
         evaluator=evaluator_config,
+        planner=planner_config,
         **{
             k: v
             for k, v in config_dict.items()
-            if k not in ["llm", "prompt", "database", "evaluator"]
+            if k not in ["llm", "prompt", "database", "evaluator", "planner"]
         },
     )
     _worker_evaluation_file = evaluation_file
@@ -93,6 +99,7 @@ def _worker_init(config_dict: dict, evaluation_file: str, parent_env: dict = Non
     _worker_evaluator = None
     _worker_llm_ensemble = None
     _worker_prompt_sampler = None
+    _worker_planner = None
 
 
 def _lazy_init_worker_components():
@@ -100,6 +107,7 @@ def _lazy_init_worker_components():
     global _worker_evaluator
     global _worker_llm_ensemble
     global _worker_prompt_sampler
+    global _worker_planner
 
     if _worker_llm_ensemble is None:
         from openevolve.llm.ensemble import LLMEnsemble
@@ -110,6 +118,15 @@ def _lazy_init_worker_components():
         from openevolve.prompt.sampler import PromptSampler
 
         _worker_prompt_sampler = PromptSampler(_worker_config.prompt)
+
+    if _worker_planner is None and _worker_config.planner.enabled:
+        from openevolve.planner import Planner
+
+        _worker_planner = Planner(
+            config=_worker_config.planner,
+            llm_ensemble=_worker_llm_ensemble,
+            template_manager=_worker_prompt_sampler.template_manager,
+        )
 
     if _worker_evaluator is None:
         from openevolve.evaluator import Evaluator
@@ -194,6 +211,54 @@ def _run_iteration_worker(
         )
 
         iteration_start = time.time()
+
+        # Reset token counters for this iteration
+        _worker_llm_ensemble.reset_token_usage()
+
+        # --- Planning gate ---
+        plan_result = None
+        if _worker_planner is not None:
+            feature_dims = db_snapshot.get("feature_dimensions", [])
+            should_plan, trigger_reasons = _worker_planner.should_plan(
+                parent_code=parent.code,
+                parent_metrics=parent.metrics,
+                previous_programs=[p.to_dict() for p in best_programs_only],
+                feature_dimensions=feature_dims,
+                artifacts=parent_artifacts,
+            )
+            if should_plan:
+                logger.info(
+                    f"Iteration {iteration}: planning triggered — {', '.join(trigger_reasons)}"
+                )
+                try:
+                    # Build a compact evolution context string for the planner
+                    evolution_context = prompt.get("user", "")[:2000]
+                    artifacts_section = ""
+                    if _worker_config.prompt.include_artifacts and parent_artifacts:
+                        artifacts_section = _worker_prompt_sampler._render_artifacts(
+                            parent_artifacts
+                        )
+
+                    plan_result = asyncio.run(
+                        _worker_planner.run(
+                            parent_code=parent.code,
+                            parent_metrics=parent.metrics,
+                            feature_dimensions=feature_dims,
+                            trigger_reasons=trigger_reasons,
+                            evolution_context=evolution_context,
+                            artifacts_section=artifacts_section,
+                            language=_worker_config.language,
+                            diff_based=_worker_config.diff_based_evolution,
+                        )
+                    )
+                except Exception as e:
+                    logger.warning(f"Planning pipeline failed, falling back to direct mutation: {e}")
+                    plan_result = None
+
+        # If planning produced an implementation prompt, use it; otherwise use the standard prompt
+        if plan_result and plan_result.triggered and plan_result.implementation_prompt:
+            prompt = plan_result.implementation_prompt
+            logger.info(f"Iteration {iteration}: using planner-generated implementation prompt")
 
         # Generate code modification (sync wrapper for async)
         try:
@@ -295,6 +360,21 @@ def _run_iteration_worker(
         artifacts = _worker_evaluator.get_pending_artifacts(child_id)
 
         # Create child program
+        child_metadata = {
+            "changes": changes_summary,
+            "parent_metrics": parent.metrics,
+            "island": parent_island,
+        }
+
+        # Attach planning metadata if the planner was used
+        if plan_result and plan_result.triggered and _worker_config.planner.log_plans:
+            child_metadata["planner"] = {
+                "triggered": True,
+                "trigger_reasons": plan_result.trigger_reasons,
+                "num_proposals": len(plan_result.proposals),
+                "selected_plan": plan_result.selected_plan[:2000],  # truncate for storage
+            }
+
         child_program = Program(
             id=child_id,
             code=child_code,
@@ -304,14 +384,13 @@ def _run_iteration_worker(
             generation=parent.generation + 1,
             metrics=child_metrics,
             iteration_found=iteration,
-            metadata={
-                "changes": changes_summary,
-                "parent_metrics": parent.metrics,
-                "island": parent_island,
-            },
+            metadata=child_metadata,
         )
 
         iteration_time = time.time() - iteration_start
+
+        # Capture token usage for this iteration
+        token_usage = _worker_llm_ensemble.get_token_usage()
 
         # Get target island from snapshot (where child should be placed)
         target_island = db_snapshot.get("sampling_island")
@@ -325,6 +404,8 @@ def _run_iteration_worker(
             artifacts=artifacts,
             iteration=iteration,
             target_island=target_island,
+            prompt_tokens=token_usage["prompt_tokens"],
+            completion_tokens=token_usage["completion_tokens"],
         )
 
     except Exception as e:
@@ -382,6 +463,7 @@ class ProcessParallelController:
             "prompt": asdict(config.prompt),
             "database": asdict(config.database),
             "evaluator": asdict(config.evaluator),
+            "planner": asdict(config.planner),
             "max_iterations": config.max_iterations,
             "checkpoint_interval": config.checkpoint_interval,
             "log_level": config.log_level,
@@ -558,6 +640,13 @@ class ProcessParallelController:
                 elif result.child_program_dict:
                     # Reconstruct program from dict
                     child_program = Program(**result.child_program_dict)
+
+                    # Attach token usage to metadata for downstream consumers
+                    child_program.metadata["token_usage"] = {
+                        "prompt_tokens": result.prompt_tokens,
+                        "completion_tokens": result.completion_tokens,
+                        "total_tokens": result.prompt_tokens + result.completion_tokens,
+                    }
 
                     # Add to database with explicit target_island to ensure proper island placement
                     # This fixes issue #391: children should go to the target island, not inherit

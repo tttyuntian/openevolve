@@ -1,0 +1,46 @@
+# Planning Request
+
+You are being asked to propose an algorithmic improvement plan for the program below.
+The program has been evolving but needs a higher-level strategy change.
+
+## Current Program State
+- Fitness: {fitness_score}
+- Feature coordinates: {feature_coords}
+- Language: {language}
+
+## Trigger Signals
+{trigger_signals}
+
+## Current Program
+```{language}
+{current_program}
+```
+
+## Evolution Context
+{evolution_context}
+
+{artifacts}
+
+## Your Task
+
+Propose a concrete improvement plan. Structure your response EXACTLY as follows:
+
+### What Should Change
+Describe the specific algorithmic or structural change you propose. Be precise about which part of the code needs to change and what the new approach is.
+
+### Why It Might Help
+Explain the expected benefit. Reference specific weaknesses in the current approach that your plan addresses.
+
+### Invariants That Must Be Preserved
+List the correctness invariants, interface contracts, and behavioral guarantees that must not be broken.
+
+### Expected Tradeoffs and Risks
+Describe computational complexity changes, memory implications, edge cases that might break, and any other risks.
+
+### Pseudocode Sketch
+```
+Write concise pseudocode for the core of your proposed change.
+This should be algorithm-level, not full implementation.
+```
+
+Keep the plan focused and actionable. Do NOT write implementation code.

@@ -1,0 +1,26 @@
+# Implementation from Plan
+
+You are implementing a specific improvement plan that was designed and critiqued by algorithm experts.
+
+## The Approved Plan
+
+{selected_plan}
+
+## Current Program
+```{language}
+{current_program}
+```
+
+## Task
+
+Implement the plan above by rewriting the program. Follow the plan's pseudocode closely.
+Preserve all invariants listed in the plan. Be mindful of the identified risks.
+
+Provide the complete new program code:
+
+```{language}
+# Your rewritten program here
+```
+
+Make sure the rewritten program maintains the same inputs and outputs as the original,
+but with the improvements described in the plan.

@@ -74,6 +74,27 @@ class LLMEnsemble:
         logger.info(f"Sampled model: {vars(sampled_model)['model']}")
         return sampled_model
 
+    def get_token_usage(self) -> Dict[str, int]:
+        """Return accumulated token usage across all models and reset counters."""
+        prompt_tokens = 0
+        completion_tokens = 0
+        for model in self.models:
+            prompt_tokens += getattr(model, "total_prompt_tokens", 0)
+            completion_tokens += getattr(model, "total_completion_tokens", 0)
+        return {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        }
+
+    def reset_token_usage(self) -> None:
+        """Reset token counters on all models."""
+        for model in self.models:
+            if hasattr(model, "total_prompt_tokens"):
+                model.total_prompt_tokens = 0
+            if hasattr(model, "total_completion_tokens"):
+                model.total_completion_tokens = 0
+
     async def generate_multiple(self, prompt: str, n: int, **kwargs) -> List[str]:
         """Generate multiple texts in parallel"""
         tasks = [self.generate(prompt, **kwargs) for _ in range(n)]
